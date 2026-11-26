@@ -12,20 +12,20 @@ cluster turns this DAG off in its ``dags``, lists the indices matching
 clusters. Tasks, one per cluster for the first two, each timing out after 5 minutes and retrying
 twice:
 
-- ``list_indices``: the matching indices with their status, document count and size.
-- ``check_snapshots``: for the open indices with documents, the latest ``SUCCESS`` snapshot in the
+- ``list_indices``: the matching indices with their document count and size.
+- ``check_snapshots``: for the indices with documents, the latest ``SUCCESS`` snapshot in the
   cluster's ``es-snapshots`` repository that started in the last 24 hours and includes the index.
-  Indices without one are reported, not failed on.
+  Indices without one, and clusters without the repository, are warned about, not failed on.
 - ``summarize``: logs the indices, one block per namespace, skipping clusters without any::
 
-    namespace: sharedservices-elasticsearch (3 indices, 28,401 docs, 1.2gb, 1 closed, 1 without snapshot)
-    seaas-acme_surveys-acme.medallia.eu-acme-0 (28,401 docs, 1.1gb, no snapshot in 24h)
+    namespace: sharedservices-elasticsearch (3 indices, 28,413 docs, 1.1gb, 1 without snapshot)
+    seaas-acme_surveys-acme.medallia.eu-acme-0 (28,401 docs, 1.1gb, snapshot den-hourly-2026-11-19)
+    seaas-acme_topic-builder-acme.medallia.eu-acme-2023-09-01-123456-000044 (12 docs, 4.9kb, no snapshot in 24h)
     seaas-acme_topic-builder-acme.medallia.eu-acme-2023-10-01-123456-000045 (0 docs, 208b)
-    seaas-acme_topic-builder-acme.medallia.eu-acme-2023-11-01-123456-000046 (closed, 95.3mb)
 
-  and returns ``{conn_id: {index: {"status", "docs", "bytes"[, "snapshot"]}}}`` for those
-  clusters; ``snapshot`` is the snapshot's name, or None if there's none in 24h. Docs only count
-  open indices. The logic lives in ``decom.indices``. It doesn't change anything.
+  and returns ``{conn_id: {index: {"docs", "bytes"[, "snapshot"]}}}`` for those clusters;
+  ``snapshot`` is the snapshot's name, or None if there's none in 24h. Closed indices show 0 docs
+  and aren't checked. The logic lives in ``decom.indices``. It doesn't change anything.
 ``elasticsearch_clusters`` looks like this; the ``dags`` entry is only needed to skip a cluster::
 
     [
@@ -117,6 +117,12 @@ def decom_list_seaas_indices_dag():
             log.info("No indices with documents on %s, nothing to check", conn_id)
             return cluster
 
+        # Only our repository's type, so the answer is {} when the cluster doesn't have it.
+        repositories = http_hook_get(conn_id, "/_snapshot", params={"filter_path": f"{SNAPSHOT_REPOSITORY}.type"})
+        if SNAPSHOT_REPOSITORY not in repositories:
+            log.warning("No %s repository on %s, not checking snapshots", SNAPSHOT_REPOSITORY, conn_id)
+            return cluster
+
         since = datetime.now(timezone.utc) - SNAPSHOT_WINDOW
         response = http_hook_get(
             conn_id, f"/_snapshot/{SNAPSHOT_REPOSITORY}/_all", params={"filter_path": SNAPSHOT_FILTER_PATH}
@@ -127,7 +133,8 @@ def decom_list_seaas_indices_dag():
             for index, i in cluster["indices"].items()
         }
         missing = [index for index in to_check if not snapshots.get(index)]
-        log.info(
+        log.log(
+            logging.WARNING if missing else logging.INFO,
             "%d of %d indices with documents on %s have a %s snapshot since %s; without one:\n%s",
             len(to_check) - len(missing),
             len(to_check),
