@@ -15,8 +15,7 @@ twice:
 - ``list_indices``: the matching indices with their document count and size.
 - ``check_snapshots``: for the indices with documents, the latest ``SUCCESS`` snapshot in the
   cluster's ``es-snapshots`` repository that started in the last 24 hours and includes the index.
-  Indices without one, and clusters whose snapshots can't be read (e.g. no such repository), are
-  warned about, not failed on.
+  Indices without one, and clusters without the repository, are warned about, not failed on.
 - ``summarize``: logs the indices, one block per namespace, skipping clusters without any::
 
     namespace: sharedservices-elasticsearch (3 indices, 28,413 docs, 1.1gb, 1 without snapshot)
@@ -118,17 +117,16 @@ def decom_list_seaas_indices_dag():
             log.info("No indices with documents on %s, nothing to check", conn_id)
             return cluster
 
-        since = datetime.now(timezone.utc) - SNAPSHOT_WINDOW
-        try:
-            response = http_hook_get(
-                conn_id, f"/_snapshot/{SNAPSHOT_REPOSITORY}/_all", params={"filter_path": SNAPSHOT_FILTER_PATH}
-            )
-        except Exception as error:  # e.g. no such repository on this cluster: warn, don't fail the run
-            log.warning(
-                "Couldn't get the %s snapshots on %s, not checking them: %s", SNAPSHOT_REPOSITORY, conn_id, error
-            )
+        # Only our repository's type, so the answer is {} when the cluster doesn't have it.
+        repositories = http_hook_get(conn_id, "/_snapshot", params={"filter_path": f"{SNAPSHOT_REPOSITORY}.type"})
+        if SNAPSHOT_REPOSITORY not in repositories:
+            log.warning("No %s repository on %s, not checking snapshots", SNAPSHOT_REPOSITORY, conn_id)
             return cluster
 
+        since = datetime.now(timezone.utc) - SNAPSHOT_WINDOW
+        response = http_hook_get(
+            conn_id, f"/_snapshot/{SNAPSHOT_REPOSITORY}/_all", params={"filter_path": SNAPSHOT_FILTER_PATH}
+        )
         snapshots = recent_snapshots(response, since)
         indices = {
             index: {**i, "snapshot": snapshots.get(index)} if index in to_check else i
