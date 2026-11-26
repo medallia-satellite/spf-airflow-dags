@@ -5,7 +5,7 @@ Kept out of the DAG file so it can be tested without Airflow.
 
 import re
 from datetime import datetime, timedelta
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 # What a company (its in_app_id, or empty for any company) and an instance (its hostname) may look
 # like. Both go into an Elasticsearch index pattern, so wildcards and commas must never get through.
@@ -22,7 +22,7 @@ SNAPSHOT_WINDOW = timedelta(hours=24)
 SNAPSHOT_FILTER_PATH = "snapshots.snapshot,snapshots.state,snapshots.start_time_in_millis,snapshots.indices"
 
 
-def index_pattern(company: str, instance: str) -> str:
+def index_pattern(company: Optional[str], instance: str) -> str:
     """Elasticsearch pattern for ``company``'s indices on ``instance``, or every company's if it's empty.
 
     It can't require both company parts to be the same, so filter what it matches with ``index_regex``.
@@ -36,7 +36,7 @@ def index_pattern(company: str, instance: str) -> str:
     return f"seaas-{company}_*-{instance}-{company}-*"
 
 
-def index_regex(company: str, instance: str) -> "re.Pattern[str]":
+def index_regex(company: Optional[str], instance: str) -> "re.Pattern[str]":
     """Full-match regex for ``company``'s indices on ``instance``, or any company's if it's empty.
 
     The company must be the same in both places, e.g. ``seaas-acme_surveys-acme.medallia.eu-acme-0``.

@@ -87,9 +87,10 @@ PER_CLUSTER_TASK = dict(
     is_paused_upon_creation=True,
     catchup=False,
     params={
+        # The trigger form sends an empty field as null.
         "company": Param(
-            "",
-            type="string",
+            None,
+            type=["null", "string"],
             pattern=COMPANY_PATTERN,
             description="The company's in_app_id, e.g. acme; empty for every company",
         ),
