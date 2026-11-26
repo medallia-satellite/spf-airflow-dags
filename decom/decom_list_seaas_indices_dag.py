@@ -8,9 +8,10 @@ cluster turns this DAG off in its ``dags``, lists the indices matching
     seaas-acme_surveys-acme.medallia.eu-acme-0
     seaas-acme_topic-builder-acme.medallia.eu-acme-2023-10-01-123456-000045
 
-``company`` and ``instance`` must be a plain in_app_id and hostname, so no wildcard reaches the
-clusters. Tasks, one per cluster for the first two, each timing out after 5 minutes and retrying
-twice:
+Leave ``company`` empty to list every company's indices on the instance; the company must still
+be the same in both places of an index name. Otherwise ``company`` and ``instance`` must be a plain
+in_app_id and hostname, so no wildcard of the user's reaches the clusters. Tasks, one per cluster
+for the first two, each timing out after 5 minutes and retrying twice:
 
 - ``list_indices``: the matching indices with their document count and size.
 - ``check_snapshots``: for the indices with documents, the latest ``SUCCESS`` snapshot in the
@@ -57,6 +58,7 @@ from decom.indices import (
     format_cluster,
     format_summary,
     index_pattern,
+    index_regex,
     indices_with_docs,
     parse_indices,
     recent_snapshots,
@@ -85,7 +87,13 @@ PER_CLUSTER_TASK = dict(
     is_paused_upon_creation=True,
     catchup=False,
     params={
-        "company": Param("", type="string", pattern=COMPANY_PATTERN, description="The company's in_app_id, e.g. acme"),
+        # The trigger form sends an empty field as null.
+        "company": Param(
+            None,
+            type=["null", "string"],
+            pattern=COMPANY_PATTERN,
+            description="The company's in_app_id, e.g. acme; empty for every company",
+        ),
         "instance": Param(
             "", type="string", pattern=INSTANCE_PATTERN, description="The instance hostname, e.g. acme.medallia.eu"
         ),
@@ -101,11 +109,13 @@ def decom_list_seaas_indices_dag():
     @task(**PER_CLUSTER_TASK)
     def list_indices(cluster: Dict[str, Any]) -> Dict[str, Any]:
         conn_id = get_current_context()["conn_id"] = cluster["conn_id"]
-        pattern = index_pattern(param_value("company"), param_value("instance"))
+        company, instance = param_value("company"), param_value("instance")
+        pattern = index_pattern(company, instance)
         fetched = http_hook_get(
             conn_id, f"/_cat/indices/{pattern}", params={"h": CAT_INDICES_COLUMNS, "bytes": "b", "format": "json"}
         )
-        indices = parse_indices(fetched)
+        regex = index_regex(company, instance)
+        indices = parse_indices([r for r in fetched if regex.fullmatch(r["index"])])
         log.info("Indices matching %s on %s:\n%s", pattern, conn_id, format_cluster(cluster["namespace"], indices))
         return {**cluster, "indices": indices}
 
@@ -148,7 +158,10 @@ def decom_list_seaas_indices_dag():
     @task
     def summarize(per_cluster: List[Dict[str, Any]]) -> Dict[str, Dict[str, Dict[str, Any]]]:
         log.info(
-            "Indices of %s on %s:\n\n%s", param_value("company"), param_value("instance"), format_summary(per_cluster)
+            "Indices of %s on %s:\n\n%s",
+            param_value("company") or "every company",
+            param_value("instance"),
+            format_summary(per_cluster),
         )
         return {c["conn_id"]: c["indices"] for c in per_cluster if c["indices"]}
 

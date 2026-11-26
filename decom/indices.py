@@ -5,11 +5,11 @@ Kept out of the DAG file so it can be tested without Airflow.
 
 import re
 from datetime import datetime, timedelta
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
-# What a company (its in_app_id) and an instance (its hostname) may look like. Both go into an
-# Elasticsearch index pattern, so wildcards and commas must never get through.
-COMPANY_PATTERN = r"^\w+$"
+# What a company (its in_app_id, or empty for any company) and an instance (its hostname) may look
+# like. Both go into an Elasticsearch index pattern, so wildcards and commas must never get through.
+COMPANY_PATTERN = r"^\w*$"
 INSTANCE_PATTERN = r"^[\w-]+(\.[\w-]+)*$"
 
 # _cat/indices columns to ask for; with bytes=b, store.size is a number of bytes.
@@ -22,16 +22,28 @@ SNAPSHOT_WINDOW = timedelta(hours=24)
 SNAPSHOT_FILTER_PATH = "snapshots.snapshot,snapshots.state,snapshots.start_time_in_millis,snapshots.indices"
 
 
-def index_pattern(company: str, instance: str) -> str:
-    """Elasticsearch pattern for ``company``'s indices on ``instance``.
+def index_pattern(company: Optional[str], instance: str) -> str:
+    """Elasticsearch pattern for ``company``'s indices on ``instance``, or every company's if it's empty.
 
+    It can't require both company parts to be the same, so filter what it matches with ``index_regex``.
     Raises ``ValueError`` unless they match ``COMPANY_PATTERN`` and ``INSTANCE_PATTERN``.
     """
     if not re.fullmatch(COMPANY_PATTERN, company or ""):
-        raise ValueError(f"company must be an in_app_id of letters, digits and _, got {company!r}")
+        raise ValueError(f"company must be empty or an in_app_id of letters, digits and _, got {company!r}")
     if not re.fullmatch(INSTANCE_PATTERN, instance or ""):
         raise ValueError(f"instance must be a hostname like acme.medallia.eu, got {instance!r}")
+    company = company or "*"
     return f"seaas-{company}_*-{instance}-{company}-*"
+
+
+def index_regex(company: Optional[str], instance: str) -> "re.Pattern[str]":
+    """Full-match regex for ``company``'s indices on ``instance``, or any company's if it's empty.
+
+    The company must be the same in both places, e.g. ``seaas-acme_surveys-acme.medallia.eu-acme-0``.
+    Call ``index_pattern`` first to validate ``company`` and ``instance``.
+    """
+    name = re.escape(company) if company else r"\w+"
+    return re.compile(rf"seaas-(?P<company>{name})_.+-{re.escape(instance)}-(?P=company)-.+")
 
 
 def parse_indices(cat_indices: List[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:

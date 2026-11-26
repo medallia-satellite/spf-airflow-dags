@@ -12,6 +12,7 @@ from decom.indices import (
     COMPANY_PATTERN,
     INSTANCE_PATTERN,
     index_pattern,
+    index_regex,
     indices_with_docs,
     parse_indices,
     recent_snapshots,
@@ -25,6 +26,10 @@ class TestIndexPattern:
     def test_matches_the_companys_indices_on_its_instance(self):
         assert index_pattern("acme", "acme.medallia.eu") == "seaas-acme_*-acme.medallia.eu-acme-*"
 
+    @pytest.mark.parametrize("company", ["", None])
+    def test_empty_company_matches_every_company(self, company):
+        assert index_pattern(company, "acme.medallia.eu") == "seaas-*_*-acme.medallia.eu-*-*"
+
     @pytest.mark.parametrize("company", ["acme", "acme_eu", "acme2"])
     def test_accepts_in_app_ids(self, company):
         assert re.fullmatch(COMPANY_PATTERN, company)
@@ -36,7 +41,7 @@ class TestIndexPattern:
         index_pattern("acme", instance)
 
     # Each of these would widen the request to other companies' indices, or break it.
-    @pytest.mark.parametrize("company", ["", None, "*", "acme*", "acme,beta", "ac me", "acme-eu", "acme/x"])
+    @pytest.mark.parametrize("company", ["*", "acme*", "acme,beta", "ac me", "acme-eu", "acme/x"])
     def test_rejects_other_companies(self, company):
         assert not re.fullmatch(COMPANY_PATTERN, company or "")
         with pytest.raises(ValueError, match="company"):
@@ -47,6 +52,32 @@ class TestIndexPattern:
         assert not re.fullmatch(INSTANCE_PATTERN, instance or "")
         with pytest.raises(ValueError, match="instance"):
             index_pattern("acme", instance)
+
+
+class TestIndexRegex:
+    @pytest.mark.parametrize("company", ["acme", ""])
+    @pytest.mark.parametrize("index", [SURVEYS, TOPIC_BUILDER])
+    def test_matches_the_companys_indices(self, company, index):
+        assert index_regex(company, "acme.medallia.eu").fullmatch(index)
+
+    @pytest.mark.parametrize("company", ["acme", ""])
+    @pytest.mark.parametrize(
+        "index",
+        [
+            "seaas-acme_surveys-acme.medallia.eu-beta-0",  # another company in the second place
+            "seaas-beta_surveys-acme.medallia.eu-acme-0",  # or in the first
+            "seaas-acme_surveys-acme.medallia.com-acme-0",  # another instance
+            "seaas-acme_surveys-acmexmedallia.eu-acme-0",  # the instance's dots are literal
+        ],
+    )
+    def test_rejects_mixed_companies_and_other_instances(self, company, index):
+        assert not index_regex(company, "acme.medallia.eu").fullmatch(index)
+
+    def test_empty_company_matches_any_company_appearing_twice(self):
+        assert index_regex("", "acme.medallia.eu").fullmatch("seaas-beta_eu_surveys-acme.medallia.eu-beta_eu-0")
+
+    def test_company_does_not_match_a_longer_one(self):
+        assert not index_regex("acme", "acme.medallia.eu").fullmatch("seaas-acme_eu_surveys-acme.medallia.eu-acme_eu-0")
 
 
 class TestParseIndices:
