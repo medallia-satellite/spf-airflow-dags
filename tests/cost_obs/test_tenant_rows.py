@@ -25,7 +25,7 @@ TENANT_USAGE = [
 
 def build(cluster_totals=CLUSTER_TOTALS, tenant_usage=TENANT_USAGE):
     """``build_clickhouse_rows`` output as ``{(resource_type, tenant_id): {column: value}}``."""
-    rows = build_clickhouse_rows(cluster_totals, tenant_usage, DAY, "den", "sharedservices-elasticsearch", 3, CALCULATED_AT)
+    rows = build_clickhouse_rows(cluster_totals, tenant_usage, DAY, "den", "elasticsearch", "sharedservices-elasticsearch", 3, CALCULATED_AT)
     by_key = {}
     for row in rows:
         named = dict(zip(CLICKHOUSE_COLUMNS, row))
@@ -46,7 +46,7 @@ def test_writes_every_column_of_the_table():
         ["date", "dc", "service", "deployment", "tenant_id", "resource_type", "value", "unit", "weight",
          "cluster_total", "rung", "state", "revision", "calculated_at"]
     )
-    for row in build_clickhouse_rows(CLUSTER_TOTALS, TENANT_USAGE, DAY, "den", "ns", 1, CALCULATED_AT):
+    for row in build_clickhouse_rows(CLUSTER_TOTALS, TENANT_USAGE, DAY, "den", "elasticsearch", "ns", 1, CALCULATED_AT):
         assert len(row) == len(CLICKHOUSE_COLUMNS)
 
 
@@ -136,3 +136,20 @@ def test_measured_memory_above_cluster_memory_keeps_measured_values(caplog):
     memory_request = resource(rows, "memory_request")
     assert {t: row["value"] for t, row in memory_request.items()} == pytest.approx({UNKNOWN: 0.0, 101: 21.5, 102: 58.5})
     assert sum(row["weight"] for row in memory_request.values()) == pytest.approx(1.0)
+
+
+def test_kafka_splits_cpu_by_fetch_requests_and_memory_by_traffic():
+    usage = [
+        {"tenant_id": UNKNOWN, "fetch_requests": 1.0, "traffic_bytes": 0.0, "storage_gib": 1.0},
+        {"tenant_id": 101, "fetch_requests": 3.0, "traffic_bytes": 10.0, "storage_gib": 4.0},
+    ]
+    rows = build_clickhouse_rows(CLUSTER_TOTALS, usage, DAY, "den", "kafka", "sharedservices-kafka-qa", 1, CALCULATED_AT)
+    named = [dict(zip(CLICKHOUSE_COLUMNS, row)) for row in rows]
+    assert {row["service"] for row in named} == {"kafka"}
+    assert {(row["resource_type"], row["tenant_id"]): row["value"] for row in named} == pytest.approx({
+        ("cpu", UNKNOWN): 25.0, ("cpu", 101): 75.0,
+        ("cpu_request", UNKNOWN): 50.0, ("cpu_request", 101): 150.0,
+        ("memory", UNKNOWN): 0.0, ("memory", 101): 50.0,
+        ("memory_request", UNKNOWN): 0.0, ("memory_request", 101): 80.0,
+        ("storage", UNKNOWN): 1.0, ("storage", 101): 4.0,
+    })
