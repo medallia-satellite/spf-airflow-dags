@@ -15,7 +15,7 @@ from airflow.operators.trigger_dagrun import TriggerDagRunOperator
     ),
     max_active_runs=1,
     start_date=datetime(2026, 1, 1),
-    schedule="@monthly",
+    schedule="0 0 * * 1",
     catchup=False,
     render_template_as_native_obj=True,
 )
